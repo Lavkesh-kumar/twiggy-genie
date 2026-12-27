@@ -1,6 +1,48 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering app with a React client, an Express backend, a Groq-powered chat agent, and an MCP server. The backend stores application data in PostgreSQL and provides the API used by both the client and MCP tools.
+Twiggy Genie helps people find food and manage an order through a web app or a conversation with Genie, its AI food assistant. People can browse restaurants in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune; view menus with diet and allergen information; manage a cart; preview and place an order; and track or cancel eligible orders. Genie uses Groq and MCP tools to search restaurants and work with the same cart and order APIs.
+
+The project has a React client, an Express backend, an MCP server, and a PostgreSQL database.
+
+🔗 **Live app:** [Twiggy Genie app](https://twiggy-genie-lime-pi.vercel.app/)
+
+## Screenshots
+
+### Landing page before sign-in
+The landing page introduces Twiggy Genie and lets visitors start ordering or sign in.
+
+![Twiggy Genie landing page before sign-in](assets/homepage_before_login.png)
+
+### Home after sign-in
+The home screen shows personalized food suggestions, navigation, and a cart summary.
+
+![Twiggy Genie home screen after sign-in](assets/homepage_after_login.png)
+
+### Restaurant discovery
+The Explore screen lets users filter restaurants and browse menus with diet and allergen flags.
+
+![Restaurant discovery and filters](assets/explorePage.png)
+
+### Genie chat
+The chat screen shows a conversation with Genie and the MCP tool activity for its response.
+
+![Genie chat and tool activity](assets/geniePage.png)
+
+### Cart review
+The cart screen shows selected dishes, totals, and the order review action.
+
+![Cart review screen](assets/cartPage.png)
+
+### Order history
+The Orders screen lists placed orders and provides order tracking.
+
+![Order history and tracking](assets/ordersPage.png)
+
+### Profile and preferences
+The Profile screen contains the user's details and food preferences.
+
+![Profile and food preferences](assets/profilePage.png)
+
 
 ## Requirements
 
@@ -10,37 +52,21 @@ Twiggy Genie is a food-ordering app with a React client, an Express backend, a G
 
 ## Configure environment files
 
-Create a `.env` file in each app folder. Keep real keys and database credentials private; do not commit these files.
+Create a `.env` file in each app folder and set the variables listed below. Keep real keys and database credentials private; do not commit these files.
 
 ### `apps/server/.env`
 
-```env
-DATABASE_URL=postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=verify-full
-GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=openai/gpt-oss-20b
-MCP_SERVER_URL=http://localhost:3002/mcp
-PORT=3001
-NODE_ENV=development
-CORS_ORIGIN=http://localhost:5173
-```
-
-`GROQ_MODEL` is optional; the backend defaults to `openai/gpt-oss-20b`. Use a model available to your Groq account that supports tool calling.
+Set `DATABASE_URL`, `GROQ_API_KEY`, `MCP_SERVER_URL`, `PORT`, `NODE_ENV`, and `CORS_ORIGIN`.
 
 ### `apps/mcp-server/.env`
 
-```env
-PORT=3002
-BACKEND_URL=http://localhost:3001
-NODE_ENV=development
-```
+Set `PORT`, `BACKEND_URL`, and `NODE_ENV`.
 
 ### `apps/client/.env`
 
-```env
-VITE_BACKEND_URL=
-```
+Set `VITE_BACKEND_URL` when the client should call a backend URL directly.
 
-When `VITE_BACKEND_URL` is empty, Vite proxies `/api` and `/agent` requests to the local backend on port 3001. For a deployed client, set it to the backend's public base URL, without a trailing slash.
+For local development, you can leave `VITE_BACKEND_URL` unset and let Vite proxy `/api` and `/agent` requests to the backend on port 3001. For a deployed client, set it to the backend's public base URL, without a trailing slash.
 
 ## Install, seed, and run
 
@@ -82,13 +108,6 @@ npm run dev
 ```
 
 Open `http://localhost:5173`. The backend listens on `http://localhost:3001`; the MCP endpoint is `http://localhost:3002/mcp`.
-
-To run the backend tests:
-
-```powershell
-cd apps\server
-npm test
-```
 
 ## Backend routes
 
@@ -137,8 +156,13 @@ Set these in the relevant hosting service's environment settings:
 
 | Service | Variables |
 |---|---|
-| Backend | `DATABASE_URL`, `GROQ_API_KEY`, optional `GROQ_MODEL`, `MCP_SERVER_URL`, `CORS_ORIGIN`, `NODE_ENV`, platform-provided `PORT` |
+| Backend | `DATABASE_URL`, `GROQ_API_KEY`, `MCP_SERVER_URL`, `CORS_ORIGIN`, `NODE_ENV`, platform-provided `PORT` |
 | MCP server | `BACKEND_URL`, `NODE_ENV`, platform-provided `PORT` |
 | Client | `VITE_BACKEND_URL` |
 
 Set `MCP_SERVER_URL` to the MCP service URL ending in `/mcp`, and `BACKEND_URL` / `VITE_BACKEND_URL` to the backend's public base URL.
+
+## Author
+
+- Email: [0xlavkesh.builds@gmail.com](mailto:0xlavkesh.builds@gmail.com)
+- GitHub: [https://github.com/Lavkesh-kumar/twiggy-genie/](https://github.com/Lavkesh-kumar/twiggy-genie/)
