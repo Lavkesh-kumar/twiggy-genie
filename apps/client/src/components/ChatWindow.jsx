@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Bot, User, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import ToolCallTrace from './ToolCallTrace';
 import { API_BASE, getToken } from '../lib/api';
 
@@ -110,7 +111,21 @@ export default function ChatWindow({ onCartUpdate, initialPrompt = '', onInitial
             <div className="max-w-[80%] flex flex-col gap-1">
               <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === 'user' ? 'bg-brand-500 text-white rounded-tr-sm' : 'bg-gray-800 text-gray-100 rounded-tl-sm'}`}>
                 {msg.role === 'assistant'
-                  ? <ReactMarkdown className="prose prose-invert prose-sm max-w-none">{msg.content || (msg.streaming ? '' : '…')}</ReactMarkdown>
+                  ? (
+                    <ReactMarkdown
+                      className="prose prose-invert prose-sm max-w-none break-words"
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        table: ({ node, ...props }) => (
+                          <div className="max-w-full overflow-x-auto">
+                            <table {...props} />
+                          </div>
+                        ),
+                      }}
+                    >
+                      {msg.content || (msg.streaming ? '' : '…')}
+                    </ReactMarkdown>
+                  )
                   : msg.content}
                 {msg.streaming && <span className="inline-block w-2 h-4 bg-brand-400 ml-1 animate-pulse rounded-sm" />}
               </div>
