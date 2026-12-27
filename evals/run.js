@@ -3,9 +3,9 @@ const path = require('path');
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const requestedIntents = Math.max(25, Number.parseInt(process.env.MAX_INTENTS || '25', 10));
-const pricingTier = process.env.GEMINI_PRICING_TIER;
-const inputRate = Number(process.env.GEMINI_INPUT_COST_PER_MILLION_USD);
-const outputRate = Number(process.env.GEMINI_OUTPUT_COST_PER_MILLION_USD);
+const pricingTier = process.env.GROQ_PRICING_TIER;
+const inputRate = Number(process.env.GROQ_INPUT_COST_PER_MILLION_USD);
+const outputRate = Number(process.env.GROQ_OUTPUT_COST_PER_MILLION_USD);
 const sourceIntents = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/intents.json'), 'utf-8'));
 const uniqueIntents = [];
 const seenPrompts = new Set();
@@ -20,10 +20,10 @@ if (intents.length < 25) {
   throw new Error(`At least 25 distinct sample intents are required; found ${intents.length}.`);
 }
 if (!['free', 'paid'].includes(pricingTier)) {
-  throw new Error('Set GEMINI_PRICING_TIER to free or paid before running evals.');
+  throw new Error('Set GROQ_PRICING_TIER to free or paid before running evals.');
 }
 if (pricingTier === 'paid' && (!Number.isFinite(inputRate) || inputRate < 0 || !Number.isFinite(outputRate) || outputRate < 0)) {
-  throw new Error('Paid-tier evals require GEMINI_INPUT_COST_PER_MILLION_USD and GEMINI_OUTPUT_COST_PER_MILLION_USD.');
+  throw new Error('Paid-tier evals require GROQ_INPUT_COST_PER_MILLION_USD and GROQ_OUTPUT_COST_PER_MILLION_USD.');
 }
 
 async function getEvalToken(profile) {
@@ -182,7 +182,7 @@ function calculateCost(usage) {
   console.log(`Running ${intents.length} distinct intents against ${BACKEND_URL} (${pricingTier} tier)\n`);
 
   const results = [];
-  let quotaExhausted = false;
+  let rateLimited = false;
 
   for (const intent of intents) {
     process.stdout.write(`[${String(intent.id).padStart(2, '0')}] ${intent.text.substring(0, 48).padEnd(50)} `);
@@ -203,8 +203,8 @@ function calculateCost(usage) {
       };
       results.push(result);
       console.log(`${result.passed ? 'PASS' : 'FAIL'} | ${result.toolCalls} tools | ${latencyMs}ms${violations.length ? ` | ${violations.join(', ')}` : ''}`);
-      if (/daily free-tier quota|quota has been used/i.test(response.text)) {
-        quotaExhausted = true;
+      if (/rate limit|quota|too many requests/i.test(response.text)) {
+        rateLimited = true;
         break;
       }
     } catch (error) {
@@ -241,10 +241,10 @@ function calculateCost(usage) {
   console.log(`Average tool calls:     ${average(result => result.toolCalls).toFixed(2)}`);
   console.log(`Average latency:        ${Math.round(average(result => result.latencyMs))}ms`);
   console.log(`P95 latency:            ${Math.round(percentile95)}ms`);
-  console.log(`Gemini input tokens:    ${totalUsage.inputTokens}`);
-  console.log(`Gemini output tokens:   ${totalUsage.outputTokens}`);
-  console.log(`Estimated Gemini cost:  $${cost.toFixed(6)} (${pricingTier} tier)`);
-  if (quotaExhausted) console.log('Eval stopped early because the Gemini daily quota was exhausted.');
+  console.log(`Groq input tokens:      ${totalUsage.inputTokens}`);
+  console.log(`Groq output tokens:     ${totalUsage.outputTokens}`);
+  console.log(`Estimated Groq cost:    $${cost.toFixed(6)} (${pricingTier} tier)`);
+  if (rateLimited) console.log('Eval stopped early because Groq rate limits or quota were reached.');
 
   const reportPath = path.join(__dirname, 'eval-report.json');
   fs.writeFileSync(reportPath, JSON.stringify({
@@ -261,10 +261,10 @@ function calculateCost(usage) {
     avg_tool_calls: +average(result => result.toolCalls).toFixed(2),
     avg_latency_ms: Math.round(average(result => result.latencyMs)),
     p95_latency_ms: Math.round(percentile95),
-    gemini_input_tokens: totalUsage.inputTokens,
-    gemini_output_tokens: totalUsage.outputTokens,
+    groq_input_tokens: totalUsage.inputTokens,
+    groq_output_tokens: totalUsage.outputTokens,
     estimated_cost_usd: +cost.toFixed(6),
-    quota_exhausted: quotaExhausted,
+    rate_limited: rateLimited,
     results: results.map(result => ({
       ...result,
       usage: { ...result.usage, models: [...result.usage.models] },

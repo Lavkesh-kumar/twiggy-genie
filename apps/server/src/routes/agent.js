@@ -1,7 +1,7 @@
 const router = require('express').Router();
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const Groq = require('groq-sdk');
 const { authenticate } = require('../middleware/auth');
-const { createMcpClient, toGeminiTools } = require('../services/mcpClient');
+const { createMcpClient, toGroqTools } = require('../services/mcpClient');
 const { isExplicitOrderConfirmation, wasConfirmationIdShown } = require('../services/agentConfirmation');
 const crypto = require('crypto');
 
@@ -41,7 +41,7 @@ Rules:
 
 router.post('/chat', authenticate, async (req, res) => {
   const user = req.user;
-  if (!process.env.GEMINI_API_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not configured' });
+  if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: 'GROQ_API_KEY not configured' });
 
   const { message, history = [] } = req.body;
   if (typeof message !== 'string' || !message.trim()) {
@@ -65,7 +65,6 @@ router.post('/chat', authenticate, async (req, res) => {
       res.write(`data: ${JSON.stringify(data)}\n\n`);
     }
   };
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const finishStream = () => {
     if (streamFinished) return;
     streamFinished = true;
@@ -86,146 +85,123 @@ router.post('/chat', authenticate, async (req, res) => {
     finishStream();
   });
 
-  const geminiHistory = [];
+  const messages = [{ role: 'system', content: buildSystemPrompt(user) }];
   for (const entry of history) {
     if (!entry || typeof entry !== 'object') continue;
     if ((entry.role !== 'user' && entry.role !== 'assistant') || typeof entry.content !== 'string' || !entry.content) continue;
-    const role = entry.role === 'assistant' ? 'model' : 'user';
-    const previous = geminiHistory[geminiHistory.length - 1];
-    if (!previous && role !== 'user') continue;
-    if (previous && previous.role === role) continue;
-    geminiHistory.push({ role, parts: [{ text: entry.content }] });
+    const previous = messages[messages.length - 1];
+    if (messages.length === 1 && entry.role !== 'user') continue;
+    if (previous.role === entry.role) continue;
+    messages.push({ role: entry.role, content: entry.content });
   }
+  messages.push({ role: 'user', content: message });
 
-  async function driveConversation(modelName, genAI, geminiTools) {
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      tools: geminiTools,
-      systemInstruction: buildSystemPrompt(user),
+  try {
+    const groq = new Groq({
+      apiKey: process.env.GROQ_API_KEY,
+      maxRetries: 1,
+      timeout: 60_000,
     });
-    const chat = model.startChat({ history: geminiHistory });
+    const modelName = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+    const authorization = req.headers.authorization || '';
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    mcpClient = await createMcpClient(token);
+    const { tools: mcpTools } = await mcpClient.listTools();
+    const groqTools = toGroqTools(mcpTools);
+    const maxToolRounds = 8;
+    let completed = false;
 
-    async function processMessage(messageParts) {
-      const result = await chat.sendMessage(messageParts, {
-        timeout: 120_000,
-        signal: requestAbort.signal,
-      });
-      const usage = result.response.usageMetadata;
-      if (usage) {
+    for (let round = 0; round < maxToolRounds; round += 1) {
+      const completion = await groq.chat.completions.create({
+        model: modelName,
+        messages,
+        tools: groqTools,
+        tool_choice: 'auto',
+      }, { signal: requestAbort.signal });
+
+      if (completion.usage) {
         emit({
           type: 'usage',
-          model: modelName,
-          input_tokens: usage.promptTokenCount,
-          output_tokens: usage.candidatesTokenCount,
+          model: completion.model || modelName,
+          input_tokens: completion.usage.prompt_tokens,
+          output_tokens: completion.usage.completion_tokens,
         });
       }
 
-      const parts = result.response.candidates?.[0]?.content?.parts ?? [];
-      const toolResponseParts = [];
-      let hasToolCall = false;
+      const assistantMessage = completion.choices[0]?.message;
+      if (!assistantMessage) throw new Error('Groq returned an empty completion');
+      const toolCalls = assistantMessage.tool_calls || [];
+      if (toolCalls.length === 0) {
+        if (assistantMessage.content) emit({ type: 'text', content: assistantMessage.content });
+        completed = true;
+        break;
+      }
 
-      for (const part of parts) {
-        if (part.text) emit({ type: 'text', content: part.text });
-        if (!part.functionCall) continue;
-
-        hasToolCall = true;
-        const { name, args = {} } = part.functionCall;
+      messages.push(assistantMessage);
+      for (const call of toolCalls) {
+        const name = call.function?.name;
         const toolCallId = crypto.randomUUID();
-        emit({ type: 'tool_call', tool: { id: toolCallId, name, args, status: 'pending' } });
-
+        let args = {};
         let toolResult;
-        let responseForModel;
         let status = 'done';
+
         try {
+          if (!name) throw new Error('Groq returned a tool call without a name');
+          args = JSON.parse(call.function.arguments || '{}');
+          if (!args || typeof args !== 'object' || Array.isArray(args)) {
+            throw new Error('Groq returned invalid tool arguments');
+          }
           if (name === 'place_order' && !isExplicitOrderConfirmation(message)) {
             throw new Error('Order not placed. Show the preview and ask the user to reply with an explicit confirmation first.');
           }
           if (name === 'place_order' && !wasConfirmationIdShown(args.confirmation_id, history)) {
             throw new Error('Order not placed. Show the order preview and its confirmation ID in this chat first.');
           }
-          const resultFromMcp = await mcpClient.callTool({ name, arguments: args });
-          toolResult = getToolResultText(resultFromMcp);
-          responseForModel = resultFromMcp.structuredContent || { result: toolResult };
-          if (resultFromMcp.isError) status = 'error';
         } catch (err) {
           toolResult = `Error: ${err.message}`;
-          responseForModel = { error: err.message };
           status = 'error';
         }
 
-        emit({ type: 'tool_result', tool_id: toolCallId, result: toolResult, status });
-        toolResponseParts.push({ functionResponse: { name, response: responseForModel } });
-      }
-
-      if (hasToolCall && toolResponseParts.length) await processMessage(toolResponseParts);
-    }
-
-    await processMessage(message);
-  }
-
-  const modelCandidates = ['gemini-flash-latest', 'gemini-3.8-flash'];
-  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-  let lastError = null;
-  let completed = false;
-  let timedOut = false;
-  let quotaExhausted = false;
-
-  try {
-    const authorization = req.headers.authorization || '';
-    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
-    mcpClient = await createMcpClient(token);
-    const { tools: mcpTools } = await mcpClient.listTools();
-    const geminiTools = toGeminiTools(mcpTools);
-
-    outer:
-    for (const modelName of modelCandidates) {
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-          await driveConversation(modelName, genAI, geminiTools);
-          completed = true;
-          break outer;
-        } catch (err) {
-          lastError = err;
-          const errorMessage = String(err.message || '');
-          console.error(`Agent error (${modelName}, attempt ${attempt}):`, errorMessage);
-          if (requestAbort.signal.aborted) break outer;
-          if (/quota exceeded|per day limit exceeded|requests per day/i.test(errorMessage)) {
-            quotaExhausted = true;
-            break outer;
-          }
-          if (/operation was aborted|request timed out|timeout/i.test(errorMessage)) {
-            timedOut = true;
-            break outer;
-          }
-          if (/404|no longer available|not found/i.test(errorMessage)) break;
-          if (attempt < 2) {
-            await sleep(1000);
-            continue;
+        emit({ type: 'tool_call', tool: { id: toolCallId, name: name || 'unknown', args, status: 'pending' } });
+        if (status !== 'error') {
+          try {
+            const resultFromMcp = await mcpClient.callTool({ name, arguments: args });
+            toolResult = getToolResultText(resultFromMcp);
+            if (resultFromMcp.isError) status = 'error';
+          } catch (err) {
+            toolResult = `Error: ${err.message}`;
+            status = 'error';
           }
         }
+
+        emit({ type: 'tool_result', tool_id: toolCallId, result: toolResult, status });
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: toolResult,
+        });
       }
     }
+
     if (!completed && !requestAbort.signal.aborted) {
-      const overloaded = /503|high demand|overload/i.test(String(lastError?.message || ''));
-      emit({
-        type: 'text',
-        content: quotaExhausted
-          ? 'The Gemini API daily free-tier quota for this project has been used. Try again after the quota resets or review the project quota and billing settings.'
-          : timedOut
-            ? 'Sorry, the AI service is taking too long to respond right now. Please try again in a moment.'
-            : overloaded
-              ? 'Sorry, the AI service is temporarily overloaded. Please try again in a moment.'
-              : 'Sorry, the AI service is unavailable right now. Please try again in a moment.',
-      });
+      emit({ type: 'text', content: 'I could not finish that request. Please try again with a simpler request.' });
     }
   } catch (err) {
-    console.error('Agent fatal error:', err);
-    emit({
-      type: 'text',
-      content: /MCP|fetch failed|ECONNREFUSED/i.test(String(err.message || ''))
+    console.error('Agent error:', err.message);
+    if (!requestAbort.signal.aborted) {
+      const status = err.status || err.statusCode;
+      const errorMessage = String(err.message || '');
+      const content = /MCP|fetch failed|ECONNREFUSED/i.test(errorMessage)
         ? 'Genie could not reach its MCP tools. Check that the MCP server is running and MCP_SERVER_URL is correct.'
-        : 'Sorry, something went wrong while Genie was processing your request.',
-    });
+        : status === 429
+          ? 'The AI service is rate limited right now. Please wait a moment and try again.'
+          : status >= 500
+            ? 'The AI service is temporarily unavailable. Please try again in a moment.'
+            : /abort|timeout/i.test(errorMessage)
+              ? 'Sorry, the AI service is taking too long to respond right now. Please try again.'
+              : 'Sorry, something went wrong while Genie was processing your request.';
+      emit({ type: 'text', content });
+    }
   } finally {
     if (mcpClient) {
       try {

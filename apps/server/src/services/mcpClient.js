@@ -14,33 +14,26 @@ async function createMcpClient(token) {
   return client;
 }
 
-function toGeminiSchema(schema) {
-  const { SchemaType } = require('@google/generative-ai');
-  const types = {
-    object: SchemaType.OBJECT,
-    string: SchemaType.STRING,
-    number: SchemaType.NUMBER,
-    integer: SchemaType.INTEGER,
-    boolean: SchemaType.BOOLEAN,
-    array: SchemaType.ARRAY,
-  };
-  const type = types[schema.type];
-  if (!type) throw new Error(`Unsupported MCP input schema type: ${schema.type}`);
+function toGroqSchema(schema) {
+  const supportedTypes = new Set(['object', 'string', 'number', 'integer', 'boolean', 'array']);
+  if (!schema || !supportedTypes.has(schema.type)) {
+    throw new Error(`Unsupported MCP input schema type: ${schema?.type}`);
+  }
 
-  const result = { type };
+  const result = { type: schema.type };
   if (schema.description) result.description = schema.description;
   if (schema.enum) result.enum = schema.enum;
   if (schema.type === 'object') {
     result.properties = Object.fromEntries(
-      Object.entries(schema.properties || {}).map(([key, value]) => [key, toGeminiSchema(value)])
+      Object.entries(schema.properties || {}).map(([key, value]) => [key, toGroqSchema(value)])
     );
     if (schema.required?.length) result.required = schema.required;
   }
-  if (schema.type === 'array' && schema.items) result.items = toGeminiSchema(schema.items);
+  if (schema.type === 'array' && schema.items) result.items = toGroqSchema(schema.items);
   return result;
 }
 
-function toGeminiTools(mcpTools) {
+function toGroqTools(mcpTools) {
   const requiredNames = [
     'search_restaurants',
     'get_menu',
@@ -56,16 +49,17 @@ function toGeminiTools(mcpTools) {
   const missing = requiredNames.filter(name => !byName.has(name));
   if (missing.length) throw new Error(`MCP server is missing required tools: ${missing.join(', ')}`);
 
-  return [{
-    functionDeclarations: requiredNames.map(name => {
-      const tool = byName.get(name);
-      return {
+  return requiredNames.map(name => {
+    const tool = byName.get(name);
+    return {
+      type: 'function',
+      function: {
         name: tool.name,
         description: tool.description,
-        parameters: toGeminiSchema(tool.inputSchema),
-      };
-    }),
-  }];
+        parameters: toGroqSchema(tool.inputSchema),
+      },
+    };
+  });
 }
 
-module.exports = { createMcpClient, toGeminiTools };
+module.exports = { createMcpClient, toGroqTools };
