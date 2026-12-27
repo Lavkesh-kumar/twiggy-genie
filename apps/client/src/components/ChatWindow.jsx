@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Bot, User, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import ToolCallTrace from './ToolCallTrace';
-import { getToken } from '../lib/api';
+import { API_BASE, getToken } from '../lib/api';
 
 const SUGGESTIONS = [
   'Show me veg restaurants in my city',
@@ -42,7 +42,7 @@ export default function ChatWindow({ onCartUpdate, initialPrompt = '', onInitial
     setMessages(prev => [...prev, { id: assistantId, role: 'assistant', content: '', streaming: true, toolCalls: [] }]);
 
     try {
-      const res = await fetch('/agent/chat', {
+      const res = await fetch(`${API_BASE}/agent/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ message: text, history }),
