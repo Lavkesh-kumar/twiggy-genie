@@ -123,7 +123,7 @@ export function LandingPage({ onLogin, onSignUp }) {
         </div>
       </section>
       <footer className="border-t border-gray-800 px-5 py-6 text-center text-xs text-gray-500">
-        Twiggy Genie · Food ordering demo · Available in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune
+        Twiggy Genie · Built By: Lavkesh. All rights reserved.
       </footer>
     </main>
   );
